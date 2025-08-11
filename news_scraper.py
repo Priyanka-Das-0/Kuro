@@ -1,53 +1,42 @@
 import asyncio
-import os
 from typing import Dict, List
-
 from aiolimiter import AsyncLimiter
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
-from langchain_anthropic import ChatAnthropic
-from langgraph.prebuilt import create_react_agent
+from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
-from utils import (
-    generate_news_urls_to_scrape,
-    scrape_with_brightdata,
-    clean_html_to_text,
-    extract_headlines,
-    summarize_with_anthropic_news_script,
-    summarize_with_ollama
-)
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-from langchain_mcp_adapters.tools import load_mcp_tools
+from utils import generate_news_urls_to_scrape, summarize_headlines_with_gemini, fetch_with_scraperapi
 
 load_dotenv()
 
+async def scrape_google_news_headlines(url: str) -> dict:
+    """Scrape headlines from Google News via ScraperAPI."""
+    try:
+        html = fetch_with_scraperapi(url)
+        soup = BeautifulSoup(html, "html.parser")
+        headlines = [a.text for a in soup.find_all('a', class_='JtKRv')]
+        if not headlines:
+            headlines = [h3.get_text(strip=True) for h3 in soup.find_all('h3')]
+        return {"headlines": headlines[:10]}
+    except Exception as e:
+        return {"error": f"Error scraping headlines: {e}"}
 
 class NewsScraper:
-    _rate_limiter = AsyncLimiter(5, 1)  # 5 requests/second
+    _scrape_limiter = AsyncLimiter(5, 1)
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10)
-    )
+    async def _process_topic(self, topic: str, url: str) -> tuple[str, str]:
+        async with self._scrape_limiter:
+            result = await scrape_google_news_headlines(url)
+        if "error" in result:
+            return topic, result["error"]
+        headlines = result.get("headlines")
+        if not headlines:
+            return topic, f"No headlines found for {topic}."
+        headlines_text = '\n'.join(f"- {h}" for h in headlines)
+        summary = await summarize_headlines_with_gemini(headlines_text, topic)
+        return topic, summary
+
     async def scrape_news(self, topics: List[str]) -> Dict[str, str]:
-        """Scrape and analyze news articles"""
-        results = {}
-        
-        for topic in topics:
-            async with self._rate_limiter:
-                try:
-                    urls = generate_news_urls_to_scrape([topic])
-                    search_html = scrape_with_brightdata(urls[topic])
-                    clean_text = clean_html_to_text(search_html)
-                    headlines = extract_headlines(clean_text)
-                    summary = summarize_with_anthropic_news_script(
-                        api_key=os.getenv("ANTHROPIC_API_KEY"),
-                        headlines=headlines
-                    )
-                    results[topic] = summary
-                except Exception as e:
-                    results[topic] = f"Error: {str(e)}"
-                await asyncio.sleep(1)  # Avoid overwhelming news sites
-
-        return {"news_analysis" : results}
+        urls = generate_news_urls_to_scrape(topics)
+        tasks = [self._process_topic(topic, url) for topic, url in urls.items()]
+        results_list = await asyncio.gather(*tasks)
+        return {"news_analysis": dict(results_list)}

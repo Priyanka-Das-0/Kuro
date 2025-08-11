@@ -1,99 +1,109 @@
 import streamlit as st
 import requests
-from typing import Literal
 
-# Constants
-SOURCE_TYPES = Literal["news", "reddit", "both"]
-BACKEND_URL = "http://localhost:1234"  # Update port if needed
+# --- Constants ---
+BACKEND_URL = "http://localhost:1234/generate-news-audio"
+MAX_TOPICS = 3
 
-def main(): 
+# --- Helper Functions ---
+def format_source_option(option: str) -> str:
+    """Provides a nicely formatted string with an icon for the selectbox."""
+    icons = {"news": "🌐", "reddit": "🤖", "both": "🤝"}
+    return f"{icons.get(option, ' ')} {option.capitalize()}"
+
+def handle_api_error(response):
+    """Displays a user-friendly error message from the API response."""
+    try:
+        error_detail = response.json().get("detail", "Unknown error from API.")
+        st.error(f"API Error ({response.status_code}): {error_detail}")
+    except ValueError:
+        st.error(f"Error: Received an invalid response from the server. Status code: {response.status_code}")
+
+# --- Main Application UI ---
+def main():
+    st.set_page_config(page_title="NewsNinja", page_icon="🥷", layout="centered")
     st.title("🥷 NewsNinja")
-    st.markdown("#### 🎙️ News & Reddit Audio Summarizer")
-   
-    # Initialize session state
+    st.markdown("#### 🎙️ Your News & Reddit Audio Summarizer")
+
+    # --- Session State Initialization ---
     if 'topics' not in st.session_state:
         st.session_state.topics = []
     if 'input_key' not in st.session_state:
         st.session_state.input_key = 0
 
-    # Sidebar for settings
+    # --- Sidebar for Settings ---
     with st.sidebar:
-        st.header("Settings")
+        st.header("⚙️ Settings")
         source_type = st.selectbox(
-            "Data Sources",
+            "Select Data Source(s)",
             options=["both", "news", "reddit"],
-            format_func=lambda x: f"🌐 {x.capitalize()}" if x == "news" else f"📑 {x.capitalize()}"
+            format_func=format_source_option,
+            help="Choose whether to get summaries from news, Reddit, or both."
         )
 
-    # Topic management
-    st.markdown("##### 📝 Topic Management")
-    col1, col2 = st.columns([4, 1])
+    # --- Topic Management ---
+    st.markdown("##### 1. Add Topics to Analyze")
+    col1, col2 = st.columns([3, 1])
     with col1:
         new_topic = st.text_input(
-            "Enter a topic to analyze",
+            "Enter a topic",
             key=f"topic_input_{st.session_state.input_key}",
-            placeholder="e.g. Artificial Intelligence"
+            placeholder="e.g., 'Quantum Computing' or 'Climate Change'"
         )
     with col2:
-        add_disabled = len(st.session_state.topics) >= 1 or not new_topic.strip()
-        if st.button("Add ➕", disabled=add_disabled):
+        # Disable button if max topics reached or input is empty
+        add_disabled = len(st.session_state.topics) >= MAX_TOPICS or not new_topic.strip()
+        if st.button("Add Topic ➕", disabled=add_disabled, use_container_width=True):
             st.session_state.topics.append(new_topic.strip())
-            st.session_state.input_key += 1
+            st.session_state.input_key += 1 # Reset input field
             st.rerun()
 
-    # Display selected topics
+    # --- Display Selected Topics ---
     if st.session_state.topics:
-        st.subheader("✅ Selected Topic")
-        for i, topic in enumerate(st.session_state.topics[:3]):
+        st.markdown("---")
+        st.subheader("✅ Selected Topics")
+        for i, topic in enumerate(st.session_state.topics):
             cols = st.columns([4, 1])
-            cols[0].write(f"{i+1}. {topic}")
-            if cols[1].button("Remove ❌", key=f"remove_{i}"):
+            cols[0].info(f"**{i+1}.** {topic}")
+            if cols[1].button("Remove ❌", key=f"remove_{i}", use_container_width=True):
                 del st.session_state.topics[i]
                 st.rerun()
 
-    # Analysis controls
+    # --- Analysis and Audio Generation ---
     st.markdown("---")
-    st.subheader("🔊 Audio Generation")
+    st.markdown("##### 2. Generate Your Audio Summary")
+    if st.button("🚀 Generate Audio", disabled=not st.session_state.topics, type="primary", use_container_width=True):
+        with st.spinner("Analyzing sources and generating audio... This may take a moment."):
+            try:
+                # API Request
+                response = requests.post(
+                    BACKEND_URL,
+                    json={
+                        "topics": st.session_state.topics,
+                        "source_type": source_type
+                    },
+                    timeout=300 # 5 minute timeout for long-running scrapes
+                )
 
-
-    if st.button("🚀 Generate Summary", disabled=len(st.session_state.topics) == 0):
-        if not st.session_state.topics:
-            st.error("Please add at least one topic")
-        else:
-            with st.spinner("🔍 Analyzing topics and generating audio..."):
-                try:
-                    response = requests.post(
-                        f"{BACKEND_URL}/generate-news-audio",
-                        json={
-                            "topics": st.session_state.topics,
-                            "source_type": source_type
-                        }
+                # Handle Response
+                if response.status_code == 200:
+                    st.success("🎉 Audio summary generated successfully!")
+                    st.audio(response.content, format="audio/mpeg")
+                    st.download_button(
+                        "Download Audio",
+                        data=response.content,
+                        file_name="newsninja_summary.mp3",
+                        mime="audio/mpeg",
+                        use_container_width=True
                     )
+                else:
+                    handle_api_error(response)
 
-                    if response.status_code == 200:
-                        st.audio(response.content, format="audio/mpeg")
-                        st.download_button(
-                            "Download Audio Summary",
-                            data=response.content,
-                            file_name="news-summary.mp3",
-                            type="primary"
-                        )
-                    else:
-                        handle_api_error(response)
+            except requests.exceptions.ConnectionError:
+                st.error("🔌 Connection Error: Could not connect to the backend. Is it running?")
+            except requests.exceptions.RequestException as e:
+                st.error(f"A request error occurred: {e}")
 
-                except requests.exceptions.ConnectionError:
-                    st.error("🔌 Connection Error: Could not reach the backend server")
-                except Exception as e:
-                    st.error(f"⚠️ Unexpected Error: {str(e)}")
-
-
-def handle_api_error(response):
-    """Handle API error responses"""
-    try:
-        error_detail = response.json().get("detail", "Unknown error")
-        st.error(f"API Error ({response.status_code}): {error_detail}")
-    except ValueError:
-        st.error(f"Unexpected API Response: {response.text}")
 
 if __name__ == "__main__":
     main()
