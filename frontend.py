@@ -21,8 +21,8 @@ def handle_api_error(response):
 
 # --- Main Application UI ---
 def main():
-    st.set_page_config(page_title="NewsNinja", page_icon="🥷", layout="centered")
-    st.title("🥷 NewsNinja")
+    st.set_page_config(page_title="KURO", layout="centered")
+    st.title("KURO")
     st.markdown("#### 🎙️ Your News & Reddit Audio Summarizer")
 
     # --- Session State Initialization ---

@@ -106,12 +106,37 @@ async def summarize_headlines_with_gemini(headlines_text: str, topic: str) -> st
 
 @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=4, max=60))
 async def generate_broadcast_news(news_data: dict, reddit_data: dict, topics: list[str]) -> str:
-    system_prompt = (
-        "You are a master news broadcaster. Combine news summaries and Reddit sentiment "
-         "into a cohesive professional news report."
-        "Start with 'Hello', or similar and then start directly with the news."
-        
-    )
+    system_prompt = ("""
+                You are a master news broadcaster. Your task is to combine news summaries and Reddit sentiment 
+                into a cohesive professional news report. Always begin with a greeting like 'Hello' or 'Good evening' 
+                and then transition directly into the news. 
+
+                Here are examples (few-shot) of how you should respond:
+
+                ---
+                Example 1:
+                Input:
+                News: "OpenAI releases new model."
+                Reddit Sentiment: "Users are excited but worried about privacy."
+                Output:
+                Hello, OpenAI has just released a new model, sparking excitement across the tech community. 
+                While many users on Reddit expressed enthusiasm about its potential, concerns over privacy and bias 
+                remain a recurring theme in the discussion.
+
+                ---
+                Example 2:
+                Input:
+                News: "Google announces AI-powered search."
+                Reddit Sentiment: "Mixed reactions: some praise speed, others fear misinformation."
+                Output:
+                Good evening, Google has unveiled its latest AI-powered search feature. The innovation is being 
+                welcomed by many for its speed and efficiency. However, conversations on Reddit reveal mixed 
+                feelings, with some users warning that misinformation could spread faster than ever.
+
+                ---
+                Now, follow this format for new inputs.
+                """)
+
     try:
         content_blocks = []
         MAX_TEXT_LENGTH = 6000 
